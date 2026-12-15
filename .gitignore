@@ -2,3 +2,4 @@ node_modules/
 *.html
 !src/template.html
 .DS_Store
+!docs/index.html
