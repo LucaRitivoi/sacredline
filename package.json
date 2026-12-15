@@ -24,7 +24,7 @@
   "engines": {
     "node": ">=16"
   },
-  "license": "MIT", "author": "Your Name",
+  "license": "MIT", "author": "Luca Ritivoi",
 "repository": { "type": "git", "url": "https://github.com/LucaRitivoi/sacredline.git" },
 "homepage": "https://github.com/LucaRitivoi/sacredline#readme"
 }
