@@ -7,7 +7,7 @@
 One command. Zero dependencies. Works on any repo.
 
 ![sacredline running on the Express repo](docs/demo.gif)
-
+https://lucaritivoi.github.io/sacredline/
 </div>
 
 ```bash
