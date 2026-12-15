@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sacred Timeline</title>
+<style>
+  :root {
+    --bg: #0a0806;
+    --amber: #ffa53a;
+    --amber-soft: #ffcf8a;
+    --ink: #f3e3c8;
+    --muted: #9a8a72;
+    --line: rgba(255, 165, 58, 0.18);
+    --danger: #ff4d3d;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--mono); overflow: hidden; }
+  body::after { /* faint CRT scanlines */
+    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 5;
+    background: repeating-linear-gradient(to bottom, rgba(255,255,255,0.025) 0 1px, transparent 1px 3px);
+    mix-blend-mode: overlay;
+  }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+  #stage.dragging { cursor: grabbing; }
+
+  header { position: fixed; top: 22px; left: 28px; z-index: 6; pointer-events: none; }
+  header .eyebrow { font-size: 11px; letter-spacing: 0.35em; color: var(--muted); text-transform: uppercase; }
+  header h1 { margin: 6px 0 0; font-size: 26px; font-weight: 700; letter-spacing: 0.28em; color: var(--amber);
+    text-shadow: 0 0 12px rgba(255,165,58,0.65), 0 0 32px rgba(255,120,20,0.35); }
+  header .repo { margin-top: 8px; font-size: 12px; color: var(--amber-soft); letter-spacing: 0.08em; }
+
+  #report { position: fixed; top: 22px; right: 24px; z-index: 6; width: 268px; padding: 14px 16px 12px;
+    border: 1px solid rgba(255,165,58,0.35); background: rgba(14,10,6,0.78); backdrop-filter: blur(4px);
+    box-shadow: 0 0 24px rgba(255,140,30,0.12), inset 0 0 18px rgba(255,140,30,0.06); }
+  #report h2 { margin: 0 0 10px; font-size: 11px; letter-spacing: 0.3em; color: var(--amber); font-weight: 700; }
+  #report .row { display: flex; justify-content: space-between; font-size: 12px; padding: 3px 0; color: var(--muted); }
+  #report .row b { color: var(--ink); font-weight: 600; }
+  #report .row.alert b { color: var(--danger); text-shadow: 0 0 8px rgba(255,77,61,0.6); }
+  #report .span { margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(255,165,58,0.25); font-size: 11px; color: var(--muted); line-height: 1.5; }
+  #report .legend { margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(255,165,58,0.25); display: grid; gap: 5px; font-size: 11px; color: var(--muted); }
+  #report .legend span { display: flex; align-items: center; gap: 8px; }
+  #report .sw { width: 22px; height: 3px; border-radius: 2px; flex: none; }
+  #report .toggle { all: unset; cursor: pointer; float: right; color: var(--muted); font-size: 11px; }
+  #report.collapsed .body { display: none; }
+
+  #tip { position: fixed; z-index: 7; pointer-events: none; max-width: 380px; padding: 10px 12px;
+    background: rgba(12,9,6,0.95); border: 1px solid rgba(255,165,58,0.5); font-size: 12px; line-height: 1.45;
+    box-shadow: 0 0 18px rgba(255,140,30,0.18); opacity: 0; transition: opacity 0.08s; }
+  #tip .h { color: var(--amber); letter-spacing: 0.08em; }
+  #tip .s { color: var(--ink); margin: 4px 0; white-space: pre-wrap; word-break: break-word; }
+  #tip .m { color: var(--muted); font-size: 11px; }
+  #tip .refs { margin-top: 5px; display: flex; flex-wrap: wrap; gap: 4px; }
+  #tip .ref { font-size: 10px; padding: 1px 6px; border: 1px solid currentColor; border-radius: 9px; }
+
+  footer { position: fixed; bottom: 16px; left: 28px; z-index: 6; font-size: 11px; color: var(--muted); letter-spacing: 0.06em; pointer-events: none; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 8; padding: 6px 12px;
+    font-size: 12px; color: var(--bg); background: var(--amber); opacity: 0; transition: opacity 0.2s; pointer-events: none; }
+
+  @keyframes pulse { 0% { r: 7; opacity: 0.9; } 100% { r: 22; opacity: 0; } }
+  .pulse { animation: pulse 1.6s ease-out infinite; transform-box: fill-box; }
+  @media (prefers-reduced-motion: reduce) { .pulse { animation: none; opacity: 0.5; } }
+  @media (max-width: 720px) { #report { display: none; } header h1 { font-size: 20px; } }
+</style>
+</head>
+<body>
+<svg id="stage" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- userSpaceOnUse regions: objectBoundingBox filters drop perfectly straight lines (zero-height boxes). -->
+    <filter id="glowMain" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="400000" height="200000">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="4" result="b1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="11" result="b2"/>
+      <feMerge><feMergeNode in="b2"/><feMergeNode in="b1"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="glowVar" filterUnits="userSpaceOnUse" x="-100000" y="-100000" width="400000" height="200000">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="3" result="b1"/>
+      <feMerge><feMergeNode in="b1"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <radialGradient id="vignette" cx="50%" cy="50%" r="75%">
+      <stop offset="0%" stop-color="#1a120a"/>
+      <stop offset="60%" stop-color="#0d0a07"/>
+      <stop offset="100%" stop-color="#050403"/>
+    </radialGradient>
+    <linearGradient id="scanGrad" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffa53a" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#ffd9a0" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#ffa53a" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="reveal" clipPathUnits="userSpaceOnUse"><rect id="revealRect" x="0" y="-100000" width="0" height="200000"/></clipPath>
+  </defs>
+  <rect width="100%" height="100%" fill="url(#vignette)"/>
+  <g id="world">
+    <g id="grid"></g>
+    <g clip-path="url(#reveal)">
+      <g id="edgesVar" filter="url(#glowVar)"></g>
+      <g id="edgesMain" filter="url(#glowMain)"></g>
+      <g id="nodes"></g>
+      <g id="labels"></g>
+    </g>
+    <line id="scan" stroke="url(#scanGrad)" stroke-width="3" filter="url(#glowMain)" opacity="0"/>
+    <g id="hits"></g>
+  </g>
+</svg>
+
+<header>
+  <div class="eyebrow">Timeline observation</div>
+  <h1>THE SACRED TIMELINE</h1>
+  <div class="repo" id="repoLine"></div>
+</header>
+
+<aside id="report">
+  <h2>VARIANCE REPORT <button class="toggle" id="toggleReport" title="Collapse">[–]</button></h2>
+  <div class="body" id="reportBody"></div>
+</aside>
+
+<div id="tip"></div>
+<div id="toast"></div>
+<footer>drag to pan · scroll to zoom · <b>F</b> fit · <b>L</b> latest · <b>R</b> replay · click a commit to copy its hash</footer>
+
+<script id="data" type="application/json">/*__DATA__*/</script>
+<script>
+(() => {
+  'use strict';
+  const D = JSON.parse(document.getElementById('data').textContent);
+  const { commits, chains, stats, meta } = D;
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const DX = 30, DY = 48;
+  const PALETTE = ['#b77bff', '#3fd8ff', '#ff5fb0', '#9dff6a', '#ffe14d', '#6f8cff', '#ff8f5a', '#4dffc3'];
+  const MAIN_COLOR = '#ffa53a';
+  const color = (chainId) => (chains[chainId].isMain ? MAIN_COLOR : PALETTE[(chainId - 1) % PALETTE.length]);
+  const X = (c) => c.x * DX;
+  const Y = (lane) => -lane * DY;
+
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, attrs, parent) => {
+    const n = document.createElementNS(SVGNS, tag);
+    for (const k in attrs) n.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(n);
+    return n;
+  };
+  const fmtDate = (t) => new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  const fmtDateTime = (t) => new Date(t).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+  document.title = `Sacred Timeline · ${meta.repo}`;
+  $('repoLine').textContent = `${meta.repo}  ·  timeline: ${meta.main}`;
+
+  // ---------- Variance report ----------
+  const first = commits[0], last = commits[commits.length - 1];
+  const rows = [
+    ['Commits observed', stats.commits.toLocaleString()],
+    ['Variants detected', stats.variants.toLocaleString()],
+    ['Merged back', stats.merged.toLocaleString()],
+    ['Active variants', stats.active.toLocaleString(), stats.active > 0 ? 'alert' : ''],
+    ['Nexus events', stats.nexus.toLocaleString()],
+    ['Contributors', stats.authors.toLocaleString()],
+  ];
+  const body = $('reportBody');
+  for (const [k, v, cls] of rows) {
+    const r = document.createElement('div');
+    r.className = 'row ' + (cls || '');
+    r.append(k);
+    const b = document.createElement('b');
+    b.textContent = v;
+    r.append(b);
+    body.append(r);
+  }
+  const span = document.createElement('div');
+  span.className = 'span';
+  span.textContent = `${fmtDate(first.t)} → ${fmtDate(last.t)}` + (meta.truncated ? `\nShowing the latest ${stats.commits.toLocaleString()} of ${meta.total.toLocaleString()} commits` : '');
+  span.style.whiteSpace = 'pre-line';
+  body.append(span);
+  const legend = document.createElement('div');
+  legend.className = 'legend';
+  legend.innerHTML =
+    `<span><i class="sw" style="background:${MAIN_COLOR};box-shadow:0 0 8px ${MAIN_COLOR}"></i>Sacred Timeline (${escapeHtml(meta.main)})</span>` +
+    `<span><i class="sw" style="background:linear-gradient(90deg,${PALETTE.slice(0, 4).join(',')})"></i>Variants (branches)</span>` +
+    `<span><i class="sw" style="background:#ff4d3d;box-shadow:0 0 8px #ff4d3d"></i>Active variant (not merged)</span>` +
+    `<span><i class="sw" style="width:9px;height:9px;transform:rotate(45deg);margin:0 6px;border:1.5px solid ${MAIN_COLOR}"></i>Nexus event (merge)</span>`;
+  body.append(legend);
+  $('toggleReport').onclick = () => {
+    const r = $('report');
+    r.classList.toggle('collapsed');
+    $('toggleReport').textContent = r.classList.contains('collapsed') ? '[+]' : '[–]';
+  };
+  function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])); }
+
+  // ---------- Geometry ----------
+  const lanes = chains.map((c) => c.lane);
+  const minLane = Math.min(0, ...lanes), maxLane = Math.max(0, ...lanes);
+  const minX = -DX * 2, maxX = X(last) + DX * 2;
+  const topY = Y(maxLane) - DY, botY = Y(minLane) + DY;
+
+  // Time grid: a tick wherever the month changes.
+  const grid = $('grid');
+  let lastKey = null, lastTickX = -Infinity;
+  const tickSpan = [topY - 30, botY + 30];
+  for (const c of commits) {
+    const d = new Date(c.t);
+    const key = d.getFullYear() * 12 + d.getMonth();
+    if (key !== lastKey) {
+      const x = X(c) - DX / 2;
+      if (x - lastTickX >= 110) {
+        el('line', { x1: x, x2: x, y1: tickSpan[0], y2: tickSpan[1], stroke: 'rgba(255,165,58,0.10)', 'stroke-dasharray': '2 6' }, grid);
+        const t = el('text', { x: x + 6, y: tickSpan[0] + 4, fill: 'rgba(255,190,120,0.55)', 'font-size': 10, 'letter-spacing': '0.15em', 'font-family': 'inherit' }, grid);
+        t.textContent = d.toLocaleDateString(undefined, { month: 'short', year: 'numeric' }).toUpperCase();
+        lastTickX = x;
+      }
+      lastKey = key;
+    }
+  }
+
+  // Edges.
+  const edgesMain = $('edgesMain'), edgesVar = $('edgesVar');
+  for (const c of commits) {
+    const cx = X(c), cy = Y(c.lane);
+    c.p.forEach((pi, k) => {
+      if (pi < 0) {
+        // History continues beyond what we loaded: a fading stub.
+        el('line', { x1: cx - DX * 1.5, y1: cy, x2: cx, y2: cy, stroke: color(c.chain), 'stroke-width': 2, 'stroke-dasharray': '2 4', opacity: 0.5 }, edgesVar);
+        return;
+      }
+      const p = commits[pi];
+      const px = X(p), py = Y(p.lane);
+      let d, col, isMain = false;
+      if (py === cy) {
+        d = `M${px},${py} L${cx},${cy}`;
+        col = color(k === 0 ? c.chain : p.chain);
+        isMain = chains[c.chain].isMain && chains[p.chain].isMain;
+      } else if (k === 0) {
+        // Fork: leave the parent strand quickly, then run along the variant lane.
+        const bend = Math.min(DX, cx - px);
+        d = `M${px},${py} C${px + bend * 0.55},${py} ${px + bend * 0.45},${cy} ${px + bend},${cy} L${cx},${cy}`;
+        col = color(c.chain);
+      } else {
+        // Merge: run along the variant lane, then sweep back into the timeline.
+        const bend = Math.min(DX, cx - px);
+        d = `M${px},${py} L${cx - bend},${py} C${cx - bend * 0.45},${py} ${cx - bend * 0.55},${cy} ${cx},${cy}`;
+        col = color(p.chain);
+      }
+      el('path', { d, fill: 'none', stroke: col, 'stroke-width': isMain ? 4 : 2.4, 'stroke-linecap': 'round', opacity: isMain ? 1 : 0.92 }, isMain ? edgesMain : edgesVar);
+    });
+  }
+  // Glowing lead-out into "now" on the main timeline.
+  const mainTip = commits[chains[0].tip];
+  el('path', { d: `M${X(mainTip)},0 L${X(mainTip) + DX * 1.6},0`, stroke: MAIN_COLOR, 'stroke-width': 4, 'stroke-linecap': 'round', opacity: 0.5, fill: 'none' }, edgesMain);
+
+  // Nodes.
+  const nodes = $('nodes'), labels = $('labels'), hits = $('hits');
+  const tipOf = new Map(chains.map((ch) => [ch.tip, ch]));
+  commits.forEach((c, i) => {
+    const x = X(c), y = Y(c.lane), col = color(c.chain), main = chains[c.chain].isMain;
+    const isMerge = c.p.length > 1;
+    if (isMerge) {
+      const s = main ? 6.5 : 5.5;
+      el('rect', { x: x - s, y: y - s, width: s * 2, height: s * 2, transform: `rotate(45 ${x} ${y})`, fill: '#140d07', stroke: col, 'stroke-width': 2 }, nodes);
+    } else {
+      el('circle', { cx: x, cy: y, r: main ? 5 : 4, fill: '#140d07', stroke: col, 'stroke-width': main ? 2.4 : 2 }, nodes);
+    }
+    if (c.refs.some((r) => r.type === 'head')) {
+      el('circle', { cx: x, cy: y, r: 10, fill: 'none', stroke: '#fff3dc', 'stroke-width': 1.2, 'stroke-dasharray': '3 3', opacity: 0.8 }, nodes);
+    }
+    const ch = tipOf.get(i);
+    if (ch && ch.active) {
+      el('circle', { cx: x, cy: y, r: 7, fill: 'none', stroke: '#ff4d3d', 'stroke-width': 2, class: 'pulse' }, nodes);
+    }
+
+    // Labels: branch names at tips, tags beneath.
+    const branchRefs = c.refs.filter((r) => r.type === 'branch' || r.type === 'remote');
+    const tagRefs = c.refs.filter((r) => r.type === 'tag');
+    const named = branchRefs.map((r) => r.name);
+    if (named.length) {
+      const local = branchRefs.filter((r) => r.type === 'branch').map((r) => r.name);
+      // Drop the "origin/" prefix on labels (the tooltip keeps the full name).
+      const shown = (local.length ? local : branchRefs.map((r) => r.name.replace(/^[^/]+\//, ''))).slice(0, 2);
+      let text = shown.join(', ');
+      if (named.length > shown.length) text += ` +${named.length - shown.length}`;
+      if (ch && ch.active) text = '⚠ VARIANT · ' + text;
+      const atTip = ch && !ch.merged; // the end of a strand: room on the right
+      if (atTip) pill(x + (main ? 20 : 16), y, text, ch.active ? '#ff4d3d' : col);
+      else pill(x + 10, y - 20, text, col);
+    }
+    if (tagRefs.length) {
+      const text = '◆ ' + tagRefs.map((r) => r.name).slice(0, 2).join(', ');
+      const w = text.length * 6 + 10;
+      el('rect', { x: x - w / 2, y: y + 13, width: w, height: 14, rx: 3, fill: 'rgba(10,8,6,0.85)' }, labels);
+      const t = el('text', { x: x, y: y + 23.5, fill: 'rgba(255,225,160,0.9)', 'font-size': 10, 'text-anchor': 'middle', 'font-family': 'inherit' }, labels);
+      t.textContent = text;
+    }
+
+    el('circle', { cx: x, cy: y, r: 11, fill: 'transparent', 'data-i': i }, hits);
+  });
+
+  // Names for merged-and-deleted branches, floated over the middle of their strand.
+  for (const ch of chains) {
+    if (ch.isMain || !ch.name || !ch.merged) continue;
+    const tip = commits[ch.tip];
+    if (tip.refs.some((r) => r.type === 'branch' || r.type === 'remote')) continue;
+    // Middle of the strand's flat run, on the side facing away from the main timeline.
+    const firstX = ch.start + 1, lastX = commits[ch.tip].x;
+    const mid = ((firstX + lastX) / 2) * DX;
+    const y = Y(ch.lane) + (ch.lane > 0 ? -10 : 19);
+    const w = ch.name.length * 6 + 10;
+    el('rect', { x: mid - w / 2, y: y - 10, width: w, height: 14, rx: 3, fill: 'rgba(10,8,6,0.8)' }, labels);
+    const t = el('text', { x: mid, y, fill: color(ch.id), opacity: 0.85, 'font-size': 10, 'text-anchor': 'middle', 'font-family': 'inherit', 'letter-spacing': '0.04em' }, labels);
+    t.textContent = ch.name;
+  }
+
+  function pill(x, y, text, col) {
+    const w = text.length * 6.4 + 14;
+    el('rect', { x, y: y - 9, width: w, height: 17, rx: 8.5, fill: 'rgba(10,8,6,0.88)', stroke: col, 'stroke-width': 1 }, labels);
+    const t = el('text', { x: x + 7, y: y + 3.5, fill: col, 'font-size': 10.5, 'font-family': 'inherit' }, labels);
+    t.textContent = text;
+  }
+
+  // ---------- Camera ----------
+  const stage = $('stage'), world = $('world');
+  const cam = { k: 1, tx: 0, ty: 0 };
+  const apply = () => world.setAttribute('transform', `translate(${cam.tx},${cam.ty}) scale(${cam.k})`);
+  const view = () => ({ w: stage.clientWidth, h: stage.clientHeight });
+
+  function fitRange(x0, x1) {
+    const { w, h } = view();
+    const padTop = 130, padBot = 60, padSide = 60;
+    const cw = x1 - x0, chh = botY - topY;
+    const k = Math.max(0.04, Math.min(2.2, (w - padSide * 2 - (w > 900 ? 280 : 0)) / cw, (h - padTop - padBot) / chh));
+    cam.k = k;
+    cam.tx = padSide - x0 * k;
+    cam.ty = padTop + (h - padTop - padBot - chh * k) / 2 - topY * k;
+    apply();
+  }
+  const fitAll = () => fitRange(minX, maxX);
+  // Show as many recent commits as fit at a readable zoom (~0.9x), plus room for tip labels.
+  const fitLatest = () => {
+    const { w } = view();
+    const usable = w - 120 - (w > 900 ? 280 : 0);
+    const n = Math.max(12, Math.min(commits.length, Math.floor(usable / (DX * 0.9)) - 8));
+    fitRange(X(commits[commits.length - n]) - DX * 2, maxX + DX * 8);
+  };
+  const initial = () => {
+    fitAll();
+    if (cam.k < 0.55) fitLatest();
+  };
+  initial();
+
+  // Pan + zoom.
+  let drag = null;
+  stage.addEventListener('pointerdown', (e) => {
+    drag = { x: e.clientX, y: e.clientY, tx: cam.tx, ty: cam.ty, moved: false };
+    stage.setPointerCapture(e.pointerId);
+    stage.classList.add('dragging');
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (drag) {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+      cam.tx = drag.tx + dx;
+      cam.ty = drag.ty + dy;
+      apply();
+      hideTip();
+      return;
+    }
+    hover(e);
+  });
+  stage.addEventListener('pointerup', (e) => {
+    const wasClick = drag && !drag.moved;
+    drag = null;
+    stage.classList.remove('dragging');
+    if (wasClick) {
+      const i = hitIndex(e);
+      if (i >= 0) copy(commits[i].h);
+    }
+  });
+  stage.addEventListener('pointerleave', hideTip);
+  stage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      cam.tx -= e.deltaX || e.deltaY;
+    } else {
+      const f = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
+      const nk = Math.max(0.03, Math.min(6, cam.k * f));
+      const r = stage.getBoundingClientRect();
+      const mx = e.clientX - r.left, my = e.clientY - r.top;
+      cam.tx = mx - ((mx - cam.tx) * nk) / cam.k;
+      cam.ty = my - ((my - cam.ty) * nk) / cam.k;
+      cam.k = nk;
+    }
+    apply();
+  }, { passive: false });
+  window.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const step = 80;
+    switch (e.key) {
+      case 'f': case 'F': fitAll(); break;
+      case 'l': case 'L': fitLatest(); break;
+      case 'r': case 'R': reveal(); break;
+      case 'ArrowLeft': cam.tx += step; apply(); break;
+      case 'ArrowRight': cam.tx -= step; apply(); break;
+      case 'ArrowUp': cam.ty += step; apply(); break;
+      case 'ArrowDown': cam.ty -= step; apply(); break;
+      case '+': case '=': zoomBy(1.25); break;
+      case '-': case '_': zoomBy(0.8); break;
+    }
+  });
+  window.addEventListener('resize', () => initial());
+  function zoomBy(f) {
+    const { w, h } = view();
+    const nk = Math.max(0.03, Math.min(6, cam.k * f));
+    cam.tx = w / 2 - ((w / 2 - cam.tx) * nk) / cam.k;
+    cam.ty = h / 2 - ((h / 2 - cam.ty) * nk) / cam.k;
+    cam.k = nk;
+    apply();
+  }
+
+  // ---------- Hover + tooltip ----------
+  const tip = $('tip');
+  function hitIndex(e) {
+    const t = e.target;
+    return t && t.getAttribute && t.getAttribute('data-i') !== null ? Number(t.getAttribute('data-i')) : -1;
+  }
+  function hover(e) {
+    const i = hitIndex(e);
+    if (i < 0) return hideTip();
+    const c = commits[i], ch = chains[c.chain];
+    tip.replaceChildren();
+    const h = document.createElement('div');
+    h.className = 'h';
+    h.textContent = `${c.h.slice(0, 9)}  ·  ${ch.isMain ? 'SACRED TIMELINE' : ch.active ? 'ACTIVE VARIANT' : 'VARIANT'}${ch.name && !ch.isMain ? ' · ' + ch.name : ''}`;
+    const s = document.createElement('div');
+    s.className = 's';
+    s.textContent = c.s;
+    const m = document.createElement('div');
+    m.className = 'm';
+    m.textContent = `${c.a} · ${fmtDateTime(c.t)}${c.p.length > 1 ? ' · nexus event (merge)' : ''}`;
+    tip.append(h, s, m);
+    if (c.refs.length) {
+      const refs = document.createElement('div');
+      refs.className = 'refs';
+      for (const r of c.refs) {
+        const sp = document.createElement('span');
+        sp.className = 'ref';
+        sp.style.color = r.type === 'tag' ? '#ffe1a0' : r.type === 'head' ? '#fff3dc' : color(c.chain);
+        sp.textContent = (r.type === 'tag' ? '◆ ' : '') + r.name;
+        refs.append(sp);
+      }
+      tip.append(refs);
+    }
+    const pad = 16, tw = tip.offsetWidth, th = tip.offsetHeight;
+    let lx = e.clientX + pad, ly = e.clientY + pad;
+    if (lx + tw > innerWidth - 8) lx = e.clientX - tw - pad;
+    if (ly + th > innerHeight - 8) ly = e.clientY - th - pad;
+    tip.style.left = lx + 'px';
+    tip.style.top = ly + 'px';
+    tip.style.opacity = 1;
+  }
+  function hideTip() { tip.style.opacity = 0; }
+
+  async function copy(text) {
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch {}
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text; document.body.append(ta); ta.select();
+        ok = document.execCommand('copy'); ta.remove();
+      } catch {}
+    }
+    const t = $('toast');
+    t.textContent = ok ? `Copied ${text.slice(0, 9)}` : text;
+    t.style.opacity = 1;
+    clearTimeout(copy.timer);
+    copy.timer = setTimeout(() => (t.style.opacity = 0), 1400);
+  }
+
+  // ---------- Reveal animation ----------
+  const revealRect = $('revealRect'), scan = $('scan');
+  scan.setAttribute('y1', topY - 20);
+  scan.setAttribute('y2', botY + 20);
+  // A zero-width line has a zero-width bounding box, so the gradient lives in user space.
+  $('scanGrad').setAttribute('y1', topY - 20);
+  $('scanGrad').setAttribute('y2', botY + 20);
+  let raf = 0;
+  function reveal() {
+    cancelAnimationFrame(raf);
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const left = Math.max(minX, -cam.tx / cam.k - DX);
+    const right = maxX + DX * 2;
+    revealRect.setAttribute('x', minX - 1000);
+    if (reduce) {
+      revealRect.setAttribute('width', right - minX + 2000);
+      return;
+    }
+    const dur = Math.min(5200, 1800 + (right - left) / DX * 12);
+    const t0 = performance.now();
+    const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+    scan.setAttribute('opacity', 1);
+    const frame = (now) => {
+      const t = Math.min(1, (now - t0) / dur);
+      const x = left + (right - left) * ease(t);
+      revealRect.setAttribute('width', x - (minX - 1000));
+      scan.setAttribute('x1', x);
+      scan.setAttribute('x2', x);
+      if (t < 1) raf = requestAnimationFrame(frame);
+      else {
+        scan.setAttribute('opacity', 0);
+        revealRect.setAttribute('width', right - minX + 2000);
+      }
+    };
+    raf = requestAnimationFrame(frame);
+  }
+  // Expose for screenshot / recording tools.
+  window.__sacredline = { reveal, fitAll, fitLatest, cam };
+  reveal();
+})();
+</script>
+</body>
+</html>

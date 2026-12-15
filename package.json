@@ -1,0 +1,30 @@
+{
+  "name": "sacredline",
+  "version": "0.1.0",
+  "description": "See your git history as a glowing, branching sci-fi timeline. One command, zero dependencies.",
+  "bin": {
+    "sacredline": "bin/sacredline.js"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "scripts": {
+"demo": "bash scripts/demo-repo.sh ../sacredline-demo && node bin/sacredline.js ../sacredline-demo",    "self": "node bin/sacredline.js ."
+  },
+  "keywords": [
+    "git",
+    "visualization",
+    "git-graph",
+    "timeline",
+    "cli",
+    "branches",
+    "history"
+  ],
+  "engines": {
+    "node": ">=16"
+  },
+  "license": "MIT", "author": "Your Name",
+"repository": { "type": "git", "url": "https://github.com/LucaRitivoi/sacredline.git" },
+"homepage": "https://github.com/LucaRitivoi/sacredline#readme"
+}
